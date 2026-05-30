@@ -101,3 +101,42 @@ pub fn query_terms(query: &str) -> Vec<String> {
     terms.dedup();
     terms
 }
+
+#[cfg(test)]
+mod tests {
+    use super::tokens;
+
+    #[test]
+    fn splits_camel_and_snake_case_and_keeps_the_whole_word() {
+        assert_eq!(
+            tokens("parseHTTPResponse"),
+            ["parse", "http", "response", "parsehttpresponse"]
+        );
+        assert_eq!(
+            tokens("unused_import"),
+            ["unused", "import", "unused_import"]
+        );
+        assert_eq!(tokens("FURB118"), ["furb", "118", "furb118"]);
+    }
+
+    #[test]
+    fn single_part_words_are_not_repeated() {
+        assert_eq!(tokens("fn main() { 42 }"), ["fn", "main", "42"]);
+    }
+
+    #[test]
+    fn digits_before_letters_are_separate_words() {
+        assert_eq!(tokens("123abc"), ["123", "abc"]);
+    }
+
+    #[test]
+    fn very_long_words_are_dropped() {
+        assert!(tokens(&"a".repeat(41)).is_empty());
+        assert_eq!(tokens(&"a".repeat(40)).len(), 1);
+    }
+
+    #[test]
+    fn a_lone_underscore_produces_nothing() {
+        assert!(tokens("_ __").is_empty());
+    }
+}
