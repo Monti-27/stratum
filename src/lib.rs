@@ -1,3 +1,4 @@
+pub mod builder;
 pub mod git;
 pub mod layout;
 pub mod segment;
