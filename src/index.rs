@@ -1,15 +1,17 @@
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use rustc_hash::FxHashMap;
 
-use crate::git::Sha;
+use crate::git::{self, Sha};
 use crate::layout::Meta;
 use crate::segment::Reader;
 use crate::{tokenize, varint};
 
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
+const SECONDS_PER_DAY: i64 = 86_400;
+const SHORTEST_COMMIT_PREFIX: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
@@ -21,6 +23,30 @@ pub struct Index {
     pub meta: Meta,
     segments: Vec<Reader>,
     position: FxHashMap<Sha, usize>,
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn end_of_day(date: &str) -> Option<i64> {
+    let mut fields = date.split('-');
+    let year: i64 = fields.next()?.parse().ok()?;
+    let month: i64 = fields.next()?.parse().ok()?;
+    let day: i64 = fields.next()?.parse().ok()?;
+    if fields.next().is_some()
+        || date.len() != 10
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
+        return None;
+    }
+    Some((days_from_civil(year, month, day) + 1) * SECONDS_PER_DAY - 1)
 }
 
 impl Index {
@@ -57,6 +83,45 @@ impl Index {
 
     pub fn position_of(&self, sha: &Sha) -> Option<usize> {
         self.position.get(sha).copied()
+    }
+
+    pub fn resolve(&self, spec: &str) -> Result<usize> {
+        if let Some(moment) = end_of_day(spec) {
+            let before = self
+                .meta
+                .commits
+                .partition_point(|commit| commit.time <= moment);
+            return before
+                .checked_sub(1)
+                .ok_or_else(|| anyhow!("the index has no commit on or before {spec}"));
+        }
+
+        let lowered = spec.to_ascii_lowercase();
+        if lowered.len() >= SHORTEST_COMMIT_PREFIX
+            && lowered.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            let mut matches = self
+                .meta
+                .commits
+                .iter()
+                .enumerate()
+                .filter(|(_, commit)| hex::encode(commit.sha).starts_with(&lowered));
+            if let Some((at, _)) = matches.next() {
+                if matches.next().is_some() {
+                    bail!("{spec} matches more than one indexed commit");
+                }
+                return Ok(at);
+            }
+        }
+
+        let sha = git::resolve(Path::new(&self.meta.repo), spec)?;
+        self.position_of(&sha).ok_or_else(|| {
+            anyhow!(
+                "{} is not one of the {} mainline commits in this index",
+                hex::encode(sha),
+                self.meta.commits.len()
+            )
+        })
     }
 
     pub fn paths_at(&self, at: usize) -> Result<Vec<&str>> {
@@ -142,5 +207,18 @@ impl Index {
         });
         hits.truncate(limit);
         Ok(hits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::end_of_day;
+
+    #[test]
+    fn dates_resolve_to_the_last_second_of_that_day_in_utc() {
+        assert_eq!(end_of_day("1970-01-01"), Some(86_399));
+        assert_eq!(end_of_day("2026-03-01"), Some(1_772_409_599));
+        assert_eq!(end_of_day("2026-13-01"), None);
+        assert_eq!(end_of_day("abcdef12"), None);
     }
 }
