@@ -1,5 +1,6 @@
 pub mod builder;
 pub mod git;
+pub mod index;
 pub mod layout;
 pub mod segment;
 pub mod tokenize;
