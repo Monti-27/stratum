@@ -1,0 +1,184 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{Result, bail};
+use clap::{Parser, Subcommand};
+
+use stratum::builder::{Builder, Summary};
+use stratum::git;
+use stratum::index::{Hit, Index};
+use stratum::layout::Meta;
+use stratum::segment;
+
+const PROGRESS_EVERY_COMMITS: usize = 1_000;
+
+#[derive(Parser)]
+#[command(about = "Keyword search over a git repository as it was at any commit")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Index {
+        repo: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "HEAD")]
+        rev: String,
+        #[arg(long)]
+        last: Option<usize>,
+        #[arg(long = "ext")]
+        suffixes: Vec<String>,
+    },
+    Search {
+        index: PathBuf,
+        query: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(short = 'k', long, default_value_t = 10)]
+        limit: usize,
+    },
+    Stats {
+        index: PathBuf,
+    },
+}
+
+fn megabytes(bytes: u64) -> f64 {
+    bytes as f64 / 1_048_576.0
+}
+
+fn apply_all(builder: &mut Builder, commits: &[git::Commit], started: Instant) -> Result<()> {
+    for (done, commit) in commits.iter().enumerate() {
+        builder.apply(commit)?;
+        if (done + 1) % PROGRESS_EVERY_COMMITS == 0 {
+            eprintln!(
+                "{}/{} commits, {} distinct contents, {:.0}s",
+                done + 1,
+                commits.len(),
+                builder.summary.blobs_indexed,
+                started.elapsed().as_secs_f64()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn report(summary: Summary, started: Instant) {
+    println!("commits            {}", summary.commits);
+    println!("contents indexed   {}", summary.blobs_indexed);
+    println!("contents skipped   {}", summary.blobs_skipped);
+    println!("source read        {:.1} MB", megabytes(summary.bytes_read));
+    println!("postings           {}", summary.postings);
+    println!("segments written   {}", summary.segments_written);
+    println!("seconds            {:.1}", started.elapsed().as_secs_f64());
+}
+
+fn build(
+    repo: &Path,
+    out: &Path,
+    rev: &str,
+    last: Option<usize>,
+    suffixes: Vec<String>,
+) -> Result<()> {
+    let started = Instant::now();
+    let mut builder = Builder::create(repo, out, suffixes)?;
+    let commits = git::history(repo, rev, last)?;
+    if commits.is_empty() {
+        bail!("{rev} has no commits");
+    }
+    eprintln!(
+        "read {} commits from git in {:.1}s",
+        commits.len(),
+        started.elapsed().as_secs_f64()
+    );
+    apply_all(&mut builder, &commits, started)?;
+    report(builder.finish()?, started);
+    Ok(())
+}
+
+fn show(hits: &[Hit]) {
+    for hit in hits {
+        println!("{:8.3}  {}", hit.score, hit.path);
+    }
+}
+
+fn stats(dir: &Path) -> Result<()> {
+    let index = Index::open(dir)?;
+    let meta = &index.meta;
+    let changes: usize = meta
+        .commits
+        .iter()
+        .map(|commit| commit.added.len() + commit.removed.len())
+        .sum();
+    let newest = &meta.commits[index.latest()];
+    let postings_bytes: u64 = meta
+        .segments
+        .iter()
+        .map(|part| segment::bytes_on_disk(dir, part.id))
+        .sum();
+    println!("repository         {}", meta.repo);
+    println!("commits            {}", meta.commits.len());
+    println!("newest commit      {}", hex::encode(newest.sha));
+    println!("paths ever seen    {}", meta.paths.len());
+    println!("distinct contents  {}", meta.blob_tokens.len());
+    println!("file versions      {}", meta.entries.len());
+    println!("files at newest    {}", newest.files);
+    println!("changes recorded   {}", changes);
+    println!("checkpoints        {}", meta.checkpoints.len());
+    println!("segments           {}", meta.segments.len());
+    for (part, terms) in meta.segments.iter().zip(index.terms_per_segment()) {
+        println!(
+            "  segment {:<5}    {} contents, {} terms, {:.1} MB",
+            part.id,
+            part.blobs,
+            terms,
+            megabytes(segment::bytes_on_disk(dir, part.id))
+        );
+    }
+    println!("postings on disk   {:.1} MB", megabytes(postings_bytes));
+    println!(
+        "metadata on disk   {:.1} MB",
+        megabytes(fs::metadata(Meta::path(dir))?.len())
+    );
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Index {
+            repo,
+            out,
+            rev,
+            last,
+            suffixes,
+        } => build(&repo, &out, &rev, last, suffixes),
+        Command::Search {
+            index,
+            query,
+            at,
+            limit,
+        } => {
+            let index = Index::open(&index)?;
+            let at = match at {
+                Some(spec) => index.resolve(&spec)?,
+                None => index.latest(),
+            };
+            let started = Instant::now();
+            let hits = index.search(at, &query, limit)?;
+            let elapsed = started.elapsed();
+            let commit = &index.meta.commits[at];
+            eprintln!(
+                "{} ({} files), {:.1} ms",
+                &hex::encode(commit.sha)[..10],
+                commit.files,
+                elapsed.as_secs_f64() * 1e3
+            );
+            show(&hits);
+            Ok(())
+        }
+        Command::Stats { index } => stats(&index),
+    }
+}
