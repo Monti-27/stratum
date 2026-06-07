@@ -297,3 +297,33 @@ impl Builder {
         Ok(self.summary)
     }
 }
+
+pub fn compact(dir: &Path) -> Result<Option<u64>> {
+    let mut meta = Meta::load(dir)?;
+    if meta.segments.len() < 2 {
+        return Ok(None);
+    }
+    let sources: Vec<segment::Reader> = meta
+        .segments
+        .iter()
+        .map(|part| segment::Reader::open(dir, part.id))
+        .collect::<Result<_>>()?;
+    let id = meta.next_segment;
+    let terms = segment::merge(dir, &sources, id)?;
+    drop(sources);
+
+    let replaced = std::mem::replace(
+        &mut meta.segments,
+        vec![Segment {
+            id,
+            first_blob: 0,
+            blobs: meta.blob_tokens.len() as u32,
+        }],
+    );
+    meta.next_segment += 1;
+    meta.save(dir)?;
+    for part in replaced {
+        segment::remove(dir, part.id)?;
+    }
+    Ok(Some(terms))
+}

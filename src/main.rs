@@ -5,7 +5,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
-use stratum::builder::{Builder, Summary};
+use stratum::builder::{self, Builder, Summary};
 use stratum::git;
 use stratum::index::{Hit, Index};
 use stratum::layout::Meta;
@@ -37,6 +37,9 @@ enum Command {
         index: PathBuf,
         #[arg(long, default_value = "HEAD")]
         rev: String,
+    },
+    Compact {
+        index: PathBuf,
     },
     Search {
         index: PathBuf,
@@ -118,6 +121,18 @@ fn update(dir: &Path, rev: &str) -> Result<()> {
     Ok(())
 }
 
+fn compact(dir: &Path) -> Result<()> {
+    let started = Instant::now();
+    match builder::compact(dir)? {
+        Some(terms) => println!(
+            "merged into one segment with {terms} terms in {:.1}s",
+            started.elapsed().as_secs_f64()
+        ),
+        None => println!("nothing to merge"),
+    }
+    Ok(())
+}
+
 fn show(hits: &[Hit]) {
     for hit in hits {
         println!("{:8.3}  {}", hit.score, hit.path);
@@ -175,6 +190,7 @@ fn main() -> Result<()> {
             suffixes,
         } => build(&repo, &out, &rev, last, suffixes),
         Command::Update { index, rev } => update(&index, &rev),
+        Command::Compact { index } => compact(&index),
         Command::Search {
             index,
             query,

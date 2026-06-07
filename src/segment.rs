@@ -3,6 +3,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use fst::Streamer;
 use memmap2::Mmap;
 
 use crate::varint;
@@ -43,6 +44,13 @@ pub fn bytes_on_disk(dir: &Path, id: u32) -> u64 {
         .filter_map(|kind| fs::metadata(file(dir, id, kind)).ok())
         .map(|meta| meta.len())
         .sum()
+}
+
+pub fn remove(dir: &Path, id: u32) -> Result<()> {
+    for kind in KINDS {
+        fs::remove_file(file(dir, id, kind))?;
+    }
+    Ok(())
 }
 
 struct Writer {
@@ -143,4 +151,41 @@ impl Reader {
     pub fn find(&self, term: &str) -> Option<List<'_>> {
         self.terms.get(term).map(|index| self.list(index as usize))
     }
+}
+
+pub fn merge(dir: &Path, sources: &[Reader], id: u32) -> Result<u64> {
+    let mut writer = Writer::create(dir, id)?;
+    let mut union = sources
+        .iter()
+        .map(|source| source.terms.stream())
+        .collect::<fst::map::OpBuilder>()
+        .union();
+    let mut parts: Vec<(usize, u64)> = Vec::new();
+    let mut rebased = Vec::new();
+
+    while let Some((term, found)) = union.next() {
+        parts.clear();
+        parts.extend(found.iter().map(|part| (part.index, part.value)));
+        parts.sort_unstable();
+
+        writer.start(term)?;
+        let mut length = 0;
+        let mut count = 0;
+        let mut last_blob = 0;
+        for &(source, index) in &parts {
+            let list = sources[source].list(index as usize);
+            let mut at = 0;
+            let first_blob = varint::read(list.bytes, &mut at);
+            rebased.clear();
+            varint::write(&mut rebased, first_blob - last_blob);
+            length += writer.append(&rebased)?;
+            length += writer.append(&list.bytes[at..])?;
+            count += list.count;
+            last_blob = list.last_blob;
+        }
+        writer.end(length, count, last_blob)?;
+    }
+    let terms = writer.terms;
+    writer.finish()?;
+    Ok(terms)
 }

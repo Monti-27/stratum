@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use stratum::builder::Builder;
+use stratum::builder::{self, Builder};
 use stratum::fresh::Snapshot;
 use stratum::git;
 use stratum::index::Index;
@@ -259,6 +259,30 @@ fn updating_gives_the_same_answers_as_building_in_one_go() {
     assert_eq!(meta.commits.len(), 7);
     assert_eq!(meta.segments.len(), 2);
     assert_matches_from_scratch(grown.path());
+}
+
+#[test]
+fn compacting_keeps_every_answer_and_leaves_one_segment() {
+    let repo = sample();
+    let out = TempDir::new().unwrap();
+    build(repo.path(), out.path(), "HEAD", &[], 1);
+    let before = Meta::load(out.path()).unwrap().segments.len();
+
+    assert!(builder::compact(out.path()).unwrap().is_some());
+    assert_eq!(Meta::load(out.path()).unwrap().segments.len(), 1);
+    assert!(builder::compact(out.path()).unwrap().is_none());
+
+    let segment_files = fs::read_dir(out.path()).unwrap().filter(|entry| {
+        entry
+            .as_ref()
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("segment-")
+    });
+    assert_eq!(segment_files.count(), 3);
+    assert!(before > 1);
+    assert_matches_from_scratch(out.path());
 }
 
 #[test]
