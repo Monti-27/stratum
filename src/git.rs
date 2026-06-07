@@ -160,6 +160,23 @@ pub fn history(repo: &Path, rev: &str, last: Option<usize>) -> Result<Vec<Commit
     Ok(commits)
 }
 
+pub fn history_after(repo: &Path, indexed: &Sha, rev: &str) -> Result<Vec<Commit>> {
+    let from = hex::encode(indexed);
+    let commits = log(repo, &format!("{from}..{rev}"), None)?;
+    let continues = match commits.first() {
+        Some(first) => {
+            resolve(repo, &format!("{}^", hex::encode(first.sha))).ok() == Some(*indexed)
+        }
+        None => resolve(repo, rev)? == *indexed,
+    };
+    if !continues {
+        bail!(
+            "the first-parent history of {rev} does not continue from the last indexed commit {from}; build a new index"
+        );
+    }
+    Ok(commits)
+}
+
 pub struct Blobs {
     child: Child,
     stdin: ChildStdin,

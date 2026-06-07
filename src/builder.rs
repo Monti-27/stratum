@@ -81,6 +81,10 @@ impl Builder {
         Self::over(dir, meta)
     }
 
+    pub fn resume(dir: &Path) -> Result<Self> {
+        Self::over(dir, Meta::load(dir)?)
+    }
+
     fn over(dir: &Path, meta: Meta) -> Result<Self> {
         let mut blob_ids: FxHashMap<Sha, Option<u32>> = meta
             .blob_shas
@@ -134,6 +138,14 @@ impl Builder {
     pub fn segment_bytes(mut self, bytes: usize) -> Self {
         self.segment_bytes = bytes;
         self
+    }
+
+    pub fn repo(&self) -> &Path {
+        Path::new(&self.meta.repo)
+    }
+
+    pub fn newest(&self) -> Option<Sha> {
+        self.meta.commits.last().map(|commit| commit.sha)
     }
 
     fn path_id(&mut self, path: &str) -> u32 {

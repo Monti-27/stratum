@@ -131,6 +131,17 @@ fn build(repo: &Path, out: &Path, rev: &str, suffixes: &[&str], segment_bytes: u
     builder.finish().unwrap();
 }
 
+fn update(out: &Path, rev: &str, segment_bytes: usize) -> usize {
+    let mut builder = Builder::resume(out).unwrap().segment_bytes(segment_bytes);
+    let newest = builder.newest().unwrap();
+    let commits = git::history_after(builder.repo(), &newest, rev).unwrap();
+    for commit in &commits {
+        builder.apply(commit).unwrap();
+    }
+    builder.finish().unwrap();
+    commits.len()
+}
+
 fn assert_matches_from_scratch(out: &Path) {
     let index = Index::open(out).unwrap();
     let repo = PathBuf::from(&index.meta.repo);
@@ -233,6 +244,36 @@ fn small_segments_give_the_same_answers_as_one() {
 
     assert!(Meta::load(out.path()).unwrap().segments.len() > 2);
     assert_matches_from_scratch(out.path());
+}
+
+#[test]
+fn updating_gives_the_same_answers_as_building_in_one_go() {
+    let repo = sample();
+    let grown = TempDir::new().unwrap();
+    build(repo.path(), grown.path(), "HEAD~4", &[], usize::MAX);
+    assert_eq!(update(grown.path(), "HEAD~2", usize::MAX), 2);
+    assert_eq!(update(grown.path(), "HEAD", usize::MAX), 2);
+    assert_eq!(update(grown.path(), "HEAD", usize::MAX), 0);
+
+    let meta = Meta::load(grown.path()).unwrap();
+    assert_eq!(meta.commits.len(), 7);
+    assert_eq!(meta.segments.len(), 2);
+    assert_matches_from_scratch(grown.path());
+}
+
+#[test]
+fn update_refuses_a_history_that_does_not_continue() {
+    let mut repo = sample();
+    let out = TempDir::new().unwrap();
+    build(repo.path(), out.path(), "HEAD", &[], usize::MAX);
+
+    repo.git(&["reset", "-q", "--hard", "HEAD~2"]);
+    repo.write("crates/other.rs", "fn other() {}\n");
+    repo.commit("a different future");
+
+    let builder = Builder::resume(out.path()).unwrap();
+    let newest = builder.newest().unwrap();
+    assert!(git::history_after(builder.repo(), &newest, "HEAD").is_err());
 }
 
 #[test]

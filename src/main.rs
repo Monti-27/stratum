@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use stratum::builder::{Builder, Summary};
@@ -32,6 +32,11 @@ enum Command {
         last: Option<usize>,
         #[arg(long = "ext")]
         suffixes: Vec<String>,
+    },
+    Update {
+        index: PathBuf,
+        #[arg(long, default_value = "HEAD")]
+        rev: String,
     },
     Search {
         index: PathBuf,
@@ -99,6 +104,20 @@ fn build(
     Ok(())
 }
 
+fn update(dir: &Path, rev: &str) -> Result<()> {
+    let started = Instant::now();
+    let mut builder = Builder::resume(dir)?;
+    let newest = builder.newest().context("the index has no commits")?;
+    let commits = git::history_after(builder.repo(), &newest, rev)?;
+    if commits.is_empty() {
+        println!("already up to date at {}", &hex::encode(newest)[..10]);
+        return Ok(());
+    }
+    apply_all(&mut builder, &commits, started)?;
+    report(builder.finish()?, started);
+    Ok(())
+}
+
 fn show(hits: &[Hit]) {
     for hit in hits {
         println!("{:8.3}  {}", hit.score, hit.path);
@@ -155,6 +174,7 @@ fn main() -> Result<()> {
             last,
             suffixes,
         } => build(&repo, &out, &rev, last, suffixes),
+        Command::Update { index, rev } => update(&index, &rev),
         Command::Search {
             index,
             query,
