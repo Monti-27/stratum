@@ -6,12 +6,14 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use stratum::builder::{self, Builder, Summary};
+use stratum::fresh::Snapshot;
 use stratum::git;
 use stratum::index::{Hit, Index};
 use stratum::layout::Meta;
 use stratum::segment;
 
 const PROGRESS_EVERY_COMMITS: usize = 1_000;
+const SCORE_TOLERANCE: f64 = 1e-9;
 
 #[derive(Parser)]
 #[command(about = "Keyword search over a git repository as it was at any commit")]
@@ -51,6 +53,15 @@ enum Command {
     },
     Stats {
         index: PathBuf,
+    },
+    Verify {
+        index: PathBuf,
+        #[arg(long)]
+        queries: PathBuf,
+        #[arg(long, default_value_t = 20)]
+        commits: usize,
+        #[arg(short = 'k', long, default_value_t = 10)]
+        limit: usize,
     },
 }
 
@@ -180,6 +191,82 @@ fn stats(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn read_queries(path: &Path) -> Result<Vec<String>> {
+    let queries: Vec<String> = fs::read_to_string(path)
+        .with_context(|| format!("could not read {}", path.display()))?
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect();
+    if queries.is_empty() {
+        bail!("{} has no queries in it", path.display());
+    }
+    Ok(queries)
+}
+
+fn evenly_spaced(newest: usize, wanted: usize) -> Vec<usize> {
+    let samples = wanted.clamp(1, newest + 1);
+    if samples == 1 {
+        return vec![newest];
+    }
+    (0..samples)
+        .map(|sample| sample * newest / (samples - 1))
+        .collect()
+}
+
+fn same(left: &[Hit], right: &[Hit]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| a.path == b.path && (a.score - b.score).abs() <= SCORE_TOLERANCE)
+}
+
+fn verify(dir: &Path, queries: &Path, commits: usize, limit: usize) -> Result<()> {
+    let index = Index::open(dir)?;
+    let queries = read_queries(queries)?;
+    let repo = PathBuf::from(&index.meta.repo);
+
+    let mut compared = 0usize;
+    let mut different = 0usize;
+    for at in evenly_spaced(index.latest(), commits) {
+        let commit = &index.meta.commits[at];
+        let snapshot = Snapshot::read(&repo, &commit.sha, &index.meta.suffixes)?;
+
+        let mut wrong_here = usize::from(index.paths_at(at)? != snapshot.paths());
+
+        for query in &queries {
+            compared += 1;
+            if !same(
+                &index.search(at, query, limit)?,
+                &snapshot.search(query, limit),
+            ) {
+                wrong_here += 1;
+            }
+        }
+        different += wrong_here;
+        println!(
+            "{}  commit {:>6}  {:>6} files  {}",
+            &hex::encode(commit.sha)[..10],
+            at,
+            snapshot.len(),
+            if wrong_here == 0 {
+                "identical".to_string()
+            } else {
+                format!("{wrong_here} DIFFERENT")
+            }
+        );
+    }
+    println!(
+        "{compared} rankings compared against indexes built from scratch, {different} different"
+    );
+    if different > 0 {
+        bail!("the versioned index disagrees with a from-scratch index");
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Index {
@@ -216,5 +303,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Stats { index } => stats(&index),
+        Command::Verify {
+            index,
+            queries,
+            commits,
+            limit,
+        } => verify(&index, &queries, commits, limit),
     }
 }
