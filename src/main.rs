@@ -63,6 +63,17 @@ enum Command {
         #[arg(short = 'k', long, default_value_t = 10)]
         limit: usize,
     },
+    Bench {
+        index: PathBuf,
+        #[arg(long)]
+        queries: PathBuf,
+        #[arg(long, default_value_t = 50)]
+        commits: usize,
+        #[arg(long, default_value_t = 3)]
+        baseline: usize,
+        #[arg(short = 'k', long, default_value_t = 10)]
+        limit: usize,
+    },
 }
 
 fn megabytes(bytes: u64) -> f64 {
@@ -215,6 +226,57 @@ fn evenly_spaced(newest: usize, wanted: usize) -> Vec<usize> {
         .collect()
 }
 
+fn percentile(sorted: &[f64], fraction: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * fraction).round() as usize]
+}
+
+fn bench(dir: &Path, queries: &Path, commits: usize, baseline: usize, limit: usize) -> Result<()> {
+    let index = Index::open(dir)?;
+    let queries = read_queries(queries)?;
+    let positions = evenly_spaced(index.latest(), commits);
+
+    let mut millis = Vec::with_capacity(positions.len() * queries.len());
+    for &at in &positions {
+        for query in &queries {
+            let started = Instant::now();
+            index.search(at, query, limit)?;
+            millis.push(started.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    millis.sort_unstable_by(f64::total_cmp);
+    println!(
+        "{} searches over {} commits and {} queries",
+        millis.len(),
+        positions.len(),
+        queries.len()
+    );
+    println!("median             {:.2} ms", percentile(&millis, 0.50));
+    println!("95th percentile    {:.2} ms", percentile(&millis, 0.95));
+    println!("99th percentile    {:.2} ms", percentile(&millis, 0.99));
+    println!("slowest            {:.2} ms", millis[millis.len() - 1]);
+
+    let repo = PathBuf::from(&index.meta.repo);
+    let mut seconds = Vec::new();
+    for at in evenly_spaced(index.latest(), baseline.max(1))
+        .into_iter()
+        .take(baseline)
+    {
+        let started = Instant::now();
+        let snapshot = Snapshot::read(&repo, &index.meta.commits[at].sha, &index.meta.suffixes)?;
+        snapshot.search(&queries[0], limit);
+        seconds.push(started.elapsed().as_secs_f64());
+    }
+    if !seconds.is_empty() {
+        let mean = seconds.iter().sum::<f64>() / seconds.len() as f64;
+        println!(
+            "indexing one commit from scratch, mean of {}: {:.2} s",
+            seconds.len(),
+            mean
+        );
+    }
+    Ok(())
+}
+
 fn same(left: &[Hit], right: &[Hit]) -> bool {
     left.len() == right.len()
         && left
@@ -278,6 +340,13 @@ fn main() -> Result<()> {
         } => build(&repo, &out, &rev, last, suffixes),
         Command::Update { index, rev } => update(&index, &rev),
         Command::Compact { index } => compact(&index),
+        Command::Bench {
+            index,
+            queries,
+            commits,
+            baseline,
+            limit,
+        } => bench(&index, &queries, commits, baseline, limit),
         Command::Search {
             index,
             query,
