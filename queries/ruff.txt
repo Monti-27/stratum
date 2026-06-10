@@ -1,0 +1,26 @@
+False positive: `UP028` flags `for-yield` loop that can't be rewritten into a `yield from`
+UP034 autofix makes generator code broken
+Docs: Options sections of some rules are broken
+`F823` false positive in ruff 0.0.283
+False positive `PERF402` on `sys.path`
+PT022 doesnt correct type annotations
+F401 false positive with PEP-695 upper bound specification
+TRY400 triggers multiple times in case of nested try..except blocks
+PYI055's "safe" fix breaks type annotation semantics
+mutable-class-default (RUF012) misinterprete the code block
+C413 fix for reversed(sorted(..., reverse=...)) needs parentheses when key is a boolop to avoid changing semantics
+PLE0307 triggers on `__str__` that always raises an exception
+`FURB140` (reimplemented-starmap) does not handle multiple uses of the loop variable
+`B909` False-positive: Detects immediate `break` but not `return`
+SIM115 false positive on functions that return file handler objects
+[Fix error] C417 and walrus statements
+diagnostic rendering for import lint `I001` is sub-optimal in some cases
+False negative - FURB188 removesuffix with string literal
+`lint.typing-extensions` not respected
+C420 fix should add spaces between tokens
+`invalid-rule-code` (`RUF102`) doesn't respect rule redirects
+F401: false positive causes NameError
+[Fix error] `PT006` parametrize with single fixture where one of the values is an empty tuple
+Formatting a long f-string requires two passes to reach a stable result
+B009 safe fix discards evaluation of ** arguments
+"RUF047" (needless-else) conflicts with pylint R5601 (confusing-consecutive-elif), Can't suppress the rule inline.

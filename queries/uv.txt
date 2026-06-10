@@ -1,0 +1,26 @@
+Python version isn't applied properly
+BUG: `Reading from cache archive failed` while upgrading `pytest`
+Special case pip entrypoint names
+uv fails to install wheel from path with fragment
+Defining index-url in pyproject.toml not working
+Don't warn about prerelease markers for the root package
+`uv tool list` warns about malformed tool `interpreter-v2`
+`uv pip install` rejects unmanaged projects
+`uv venv --preview` now requires `[project]` table
+uv run script always returns status exit 1 even if the script had a different exit code
+--no-binary flag not always correctly taken into acount across runs.
+Python cannot be found on unsupported architectures
+uv not detecting python in termux
+build backend - issue with license metadata element
+spurious "--frozen is a no-op" warning for PEP723 script with lockfile
+Dynamic version is not omitted when fields other than `version` are marked as dynamic
+Potentially invalid argument for tree --prune in the CLI's help menu
+Failure to install package within docker container using uv while poetry/pip works fine
+`--find-links` URL Handling Regression in uv 0.7.17
+`uv format` does not format `{version}` on failure
+Inconsistent behaviour of `uv add` when passing the `--group` and `-r` flag.
+Windows: `uv tool update-shell` saves but does not apply PATH change
+Package `torchdata==0.11` not found with `--torch-backend=cpu`
+Validation on empty environment variables
+uv venv creates the same python.exe and pythonw.exe
+Server error details are dropped for failed downloads when `Content-Type` has parameters (e.g. `charset=utf-8`)
