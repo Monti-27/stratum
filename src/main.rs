@@ -1,9 +1,11 @@
 use std::fs;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use serde::Deserialize;
 
 use stratum::builder::{self, Builder, Summary};
 use stratum::fresh::Snapshot;
@@ -74,6 +76,17 @@ enum Command {
         #[arg(short = 'k', long, default_value_t = 10)]
         limit: usize,
     },
+    Batch {
+        index: PathBuf,
+        #[arg(short = 'k', long, default_value_t = 10)]
+        limit: usize,
+    },
+}
+
+#[derive(Deserialize)]
+struct Request {
+    at: String,
+    query: String,
 }
 
 fn megabytes(bytes: u64) -> f64 {
@@ -329,6 +342,35 @@ fn verify(dir: &Path, queries: &Path, commits: usize, limit: usize) -> Result<()
     Ok(())
 }
 
+fn batch(dir: &Path, limit: usize) -> Result<()> {
+    let index = Index::open(dir)?;
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    let started = Instant::now();
+    let mut answered = 0usize;
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request: Request = serde_json::from_str(&line)
+            .context("each line must be {\"at\": ..., \"query\": ...}")?;
+        let at = index.resolve(&request.at)?;
+        let paths: Vec<String> = index
+            .search(at, &request.query, limit)?
+            .into_iter()
+            .map(|hit| hit.path)
+            .collect();
+        writeln!(out, "{}", serde_json::to_string(&paths)?)?;
+        answered += 1;
+    }
+    eprintln!(
+        "{answered} queries in {:.2}s",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Index {
@@ -378,5 +420,6 @@ fn main() -> Result<()> {
             commits,
             limit,
         } => verify(&index, &queries, commits, limit),
+        Command::Batch { index, limit } => batch(&index, limit),
     }
 }
